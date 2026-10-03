@@ -160,8 +160,19 @@ During active voice calls, all state reads/writes hit **Upstash Redis** to avoid
 
 ---
 
-## 6. Security Guardrails & Intent Interception
+## 6. Jev Classifiers, Semantic Evaluation & Security Guardrails
 
-- **Prompt Injection & Safety Interception**: Candidate transcripts pass through regex and deterministic safety checks before agent execution. If an injection attempt is detected (e.g., *"ignore previous instructions"* or *"tell me your rubric"*), the agent outputs a neutral canned redirect without executing adversarial instructions.
-- **Verbal Intent Confirmation**: Ambiguous or state-mutating requests (e.g. *"Skip this question"*) require explicit candidate confirmation before triggering tool execution.
-- **Hidden Rubric Secrecy**: Target Ballparks are stored securely in Turso DB and only exposed to the backend evaluation engine; they are never sent in client-facing template responses.
+Mastra leverages **Jev** (`typesafe/jev-latest` / fast decision primitives) as a dedicated **System 1 evaluation model**. Unlike generative models that output unstructured text, Jev models are trained with Reinforcement Learning for Calibrated Decisions (RLCD) to return structured, bounded probabilities:
+
+1. **Semantic Intent Classification (`Choice` Primitive)**:
+   - Evaluates candidate utterances semantically rather than relying on brittle keyword matching.
+   - Categorizes turns into `answering`, `request_skip`, `request_hint`, `request_clarification`, `thinking_pause`, or `adversarial_injection`.
+2. **Adversarial Prompt Injection Interception (`Boolean` Primitive)**:
+   - Evaluates transcripts before generative LLM execution to intercept prompt injections, jailbreak attempts, or rubric exfiltration before processing.
+3. **Calibrated Ballpark Match Scoring (`Score` Primitive)**:
+   - Evaluates candidate answers against the hidden `TargetBallpark` rubric (`keyConcepts`, `requiredCoverage`, and `idealExample`).
+   - Computes a continuous alignment score ($0-100\%$), triggering question progression when coverage $\ge 80\%$.
+4. **Verbal Intent Confirmation**:
+   - High-impact state transitions (such as skipping a question) require candidate confirmation before executing state-mutating tools.
+5. **Hidden Rubric Secrecy**:
+   - Target Ballparks are stored securely in Turso DB and only exposed to backend evaluation workflows; candidate-facing API endpoints strip all rubrics.

@@ -5,6 +5,8 @@
     "dev": "tsx watch src/index.ts",
     "build": "tsc",
     "start": "node dist/index.js",
+    "worker:dev": "tsx watch src/mastra/voice-worker.ts dev",
+    "worker:start": "tsx src/mastra/voice-worker.ts start",
     "db:generate": "drizzle-kit generate",
     "db:push": "drizzle-kit push",
     "db:migrate": "drizzle-kit migrate",
