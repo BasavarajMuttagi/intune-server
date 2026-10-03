@@ -5,8 +5,14 @@ import { Hono } from 'hono'
 import { cors } from 'hono/cors'
 import { HTTPException } from 'hono/http-exception'
 import { logger } from 'hono/logger'
+import { MastraServer, type HonoBindings, type HonoVariables } from '@mastra/hono'
+import { mastra } from './mastra/index.js'
 
-const app = new Hono()
+const app = new Hono<{ Bindings: HonoBindings; Variables: HonoVariables }>()
+const server = new MastraServer({ app, mastra })
+
+await server.init()
+
 
 // Global Middleware
 app.use('*', cors())
