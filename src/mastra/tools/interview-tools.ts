@@ -23,8 +23,10 @@ export const advanceQuestionTool = createTool({
     message: z.string(),
   }),
   execute: async (inputData) => {
+    console.log(`\x1b[36m[TOOL: advanceQuestion]\x1b[0m Session: ${inputData.sessionId}, Reason: ${inputData.reason}`)
     const state = await sessionCache.getSessionState(inputData.sessionId)
     if (!state) {
+      console.warn(`\x1b[33m[TOOL: advanceQuestion]\x1b[0m Session not found in active cache: ${inputData.sessionId}`)
       return {
         success: false,
         nextQuestionIndex: -1,
@@ -42,6 +44,7 @@ export const advanceQuestionTool = createTool({
     }
 
     await sessionCache.setSessionState(inputData.sessionId, state)
+    console.log(`\x1b[32m[TOOL: advanceQuestion]\x1b[0m Advanced to Question #${state.currentQuestionIndex + 1} of ${state.totalQuestions} (isComplete: ${isComplete})`)
 
     return {
       success: true,
@@ -72,6 +75,7 @@ export const skipQuestionTool = createTool({
     message: z.string(),
   }),
   execute: async (inputData) => {
+    console.log(`\x1b[36m[TOOL: skipQuestion]\x1b[0m Session: ${inputData.sessionId}, Confirmed: ${inputData.confirmed}`)
     if (!inputData.confirmed) {
       return {
         success: false,
@@ -100,6 +104,7 @@ export const skipQuestionTool = createTool({
     }
 
     await sessionCache.setSessionState(inputData.sessionId, state)
+    console.log(`\x1b[33m[TOOL: skipQuestion]\x1b[0m Skipped to Question #${state.currentQuestionIndex + 1} of ${state.totalQuestions}`)
 
     return {
       success: true,
@@ -127,6 +132,7 @@ export const requestHintTool = createTool({
     hint: z.string(),
   }),
   execute: async (inputData) => {
+    console.log(`\x1b[36m[TOOL: requestHint]\x1b[0m Session: ${inputData.sessionId}`)
     const state = await sessionCache.getSessionState(inputData.sessionId)
     if (!state) {
       return { success: false, hint: 'Focus on core system architecture and trade-offs.' }
@@ -142,9 +148,11 @@ export const requestHintTool = createTool({
     const currentQ = questions[state.currentQuestionIndex]
     if (currentQ && currentQ.targetBallpark?.keyConcepts?.length) {
       const concept = currentQ.targetBallpark.keyConcepts[0]
+      const hint = `Consider how ${concept} impacts the overall system behavior or state.`
+      console.log(`\x1b[32m[TOOL: requestHint]\x1b[0m Generated hint for concept "${concept}": ${hint}`)
       return {
         success: true,
-        hint: `Consider how ${concept} impacts the overall system behavior or state.`,
+        hint,
       }
     }
 

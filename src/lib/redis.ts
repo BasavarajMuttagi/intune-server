@@ -8,6 +8,18 @@ import 'dotenv/config'
  */
 export const redis = Redis.fromEnv()
 
+export function getRedisConnectionString(): string {
+  if (process.env.REDIS_URL) {
+    return process.env.REDIS_URL
+  }
+  const host = process.env.UPSTASH_REDIS_REST_URL!
+    .replace('https://', '')
+    .replace('http://', '')
+    .replace('/', '')
+  const token = process.env.UPSTASH_REDIS_REST_TOKEN!
+  return `rediss://default:${token}@${host}:6379`
+}
+
 export interface SessionState {
   sessionId: string
   templateId: string

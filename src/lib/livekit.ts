@@ -1,4 +1,6 @@
 import { AccessToken, RoomServiceClient } from 'livekit-server-sdk'
+import { RoomAgentDispatch, RoomConfiguration } from '@livekit/protocol'
+import { serializeSessionMetadata, dispatchVoiceSession } from '@mastra/livekit'
 import 'dotenv/config'
 
 const livekitHost = process.env.LIVEKIT_URL!
@@ -19,6 +21,7 @@ export async function createLiveKitToken(params: {
   participantName?: string
   metadata?: Record<string, unknown>
   isAgent?: boolean
+  agentName?: string
 }): Promise<string> {
   const at = new AccessToken(apiKey, apiSecret, {
     identity: params.participantIdentity,
@@ -33,10 +36,56 @@ export async function createLiveKitToken(params: {
     canPublish: true,
     canSubscribe: true,
     canPublishData: true,
+    canUpdateOwnMetadata: true,
     roomAdmin: params.isAgent ?? false,
   })
 
+  if (!params.isAgent) {
+    const agentName = params.agentName || 'interview-agent'
+    at.roomConfig = new RoomConfiguration({
+      agents: [
+        new RoomAgentDispatch({
+          agentName,
+          metadata: serializeSessionMetadata({
+            agentId: 'interviewer',
+            threadId: params.roomName,
+            resourceId: params.participantIdentity,
+            requestContext: params.metadata,
+          }),
+        }),
+      ],
+    })
+  }
+
   return await at.toJwt()
+}
+
+/**
+ * Explicitly dispatch a Mastra agent into the LiveKit room
+ */
+export async function dispatchAgentToRoom(params: {
+  roomName: string
+  agentName?: string
+  agentId?: string
+  resourceId?: string
+  requestContext?: Record<string, unknown>
+}) {
+  try {
+    const dispatch = await dispatchVoiceSession({
+      roomName: params.roomName,
+      agentName: params.agentName || 'interview-agent',
+      metadata: {
+        agentId: params.agentId || 'interviewer',
+        threadId: params.roomName,
+        resourceId: params.resourceId,
+        requestContext: params.requestContext,
+      },
+    })
+    return dispatch
+  } catch (error: any) {
+    console.warn(`[LiveKit] Agent dispatch warning for ${params.roomName}:`, error?.message || error)
+    return null
+  }
 }
 
 /**
@@ -67,3 +116,4 @@ export async function deleteLiveKitRoom(roomName: string) {
     console.warn(`[LiveKit] Room cleanup ${roomName}:`, error?.message || error)
   }
 }
+

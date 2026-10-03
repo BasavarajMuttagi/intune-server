@@ -6,6 +6,7 @@ import {
   skipQuestionTool,
   requestHintTool,
 } from '../tools/interview-tools.js'
+import { getRedisConnectionString } from '../../lib/redis.js'
 import 'dotenv/config'
 
 export const interviewerAgent = new Agent({
@@ -38,7 +39,7 @@ You are a world-class, encouraging, yet rigorous senior technical interviewer co
   memory: new Memory({
     storage: new RedisStore({
       id: 'interviewer-memory-storage',
-      connectionString: process.env.UPSTASH_REDIS_REST_URL!,
+      connectionString: getRedisConnectionString(),
     }),
     options: {
       lastMessages: 10,

@@ -20,7 +20,11 @@ export default createLiveKitWorker({
       resumeFalseInterruption: true,
     },
   },
-  greeting: "Hello! Welcome to your technical interview. I'll be your interviewer today. Whenever you're ready, let me know and we'll dive right into our first topic.",
+  configuration: {
+    greeting: {
+      text: "Hello! Welcome to your technical interview. I'll be your interviewer today. Whenever you're ready, let me know and we'll dive right into our first topic.",
+    },
+  },
 })
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

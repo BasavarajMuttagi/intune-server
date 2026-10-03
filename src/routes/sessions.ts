@@ -4,7 +4,7 @@ import { HTTPException } from 'hono/http-exception'
 import { z } from 'zod'
 import { db, templates, templateQuestions, interviewSessions } from '../db/index.js'
 import { eq, count } from 'drizzle-orm'
-import { createLiveKitToken, createLiveKitRoom } from '../lib/livekit.js'
+import { createLiveKitToken, createLiveKitRoom, dispatchAgentToRoom } from '../lib/livekit.js'
 import { sessionCache } from '../lib/redis.js'
 import { mastra } from '../mastra/index.js'
 
@@ -56,11 +56,24 @@ sessionsRouter.post('/start', async (c) => {
     userId: auth.userId,
   })
 
-  // 3. Generate candidate LiveKit participant token
+  // 3. Explicitly dispatch voice agent worker into room
+  await dispatchAgentToRoom({
+    roomName,
+    agentName: 'interview-agent',
+    agentId: 'interviewer',
+    resourceId: auth.userId,
+    requestContext: {
+      sessionId,
+      templateId: template.id,
+    },
+  })
+
+  // 4. Generate candidate LiveKit participant token
   const token = await createLiveKitToken({
     roomName,
     participantIdentity: auth.userId,
     participantName: `Candidate-${auth.userId.slice(-4)}`,
+    agentName: 'interview-agent',
     metadata: {
       sessionId,
       templateId: template.id,

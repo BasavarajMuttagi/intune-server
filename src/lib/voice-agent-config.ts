@@ -1,5 +1,12 @@
 import * as deepgram from '@livekit/agents-plugin-deepgram'
+import { initializeLogger } from '@livekit/agents'
 import 'dotenv/config'
+
+try {
+  initializeLogger({ pretty: true, level: 'info' })
+} catch {
+  // Logger already initialized
+}
 
 /**
  * Creates Deepgram STT plugin instance

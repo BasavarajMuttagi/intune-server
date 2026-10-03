@@ -1,8 +1,6 @@
 import { Mastra } from '@mastra/core/mastra'
 import { PinoLogger } from '@mastra/loggers'
 import { LibSQLStore } from '@mastra/libsql'
-import { DuckDBStore } from '@mastra/duckdb'
-import { MastraCompositeStore } from '@mastra/core/storage'
 import {
   Observability,
   MastraStorageExporter,
@@ -45,16 +43,10 @@ export const mastra = new Mastra({
   server: {
     apiRoutes: [liveKitConnectionRoute({ agentName: 'interview-agent' })],
   },
-  storage: new MastraCompositeStore({
-    id: 'composite-storage',
-    default: new LibSQLStore({
-      id: 'mastra-storage',
-      url: process.env.DATABASE_URL!,
-      authToken: process.env.TOKEN!,
-    }),
-    domains: {
-      observability: await new DuckDBStore().getStore('observability'),
-    },
+  storage: new LibSQLStore({
+    id: 'mastra-storage',
+    url: process.env.DATABASE_URL!,
+    authToken: process.env.TOKEN!,
   }),
   logger: new PinoLogger({
     name: 'Mastra',

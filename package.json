@@ -19,6 +19,7 @@
     "@libsql/client": "^0.18.0",
     "@livekit/agents": "^1.9.1",
     "@livekit/agents-plugin-deepgram": "^1.9.1",
+    "@livekit/agents-plugin-silero": "^1.9.1",
     "@mastra/core": "^1.74.0",
     "@mastra/duckdb": "^1.12.1",
     "@mastra/hono": "^1.7.16",
