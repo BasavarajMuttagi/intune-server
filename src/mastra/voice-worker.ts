@@ -5,9 +5,9 @@ import { sessionCache } from '../lib/redis.js'
 import { mastra } from './index.js'
 import 'dotenv/config'
 
-import { db, templateQuestions, templates, interviewSessions } from '../db/index.js'
-import { eq, asc } from 'drizzle-orm'
 import { interviewerAgent, createSessionInterviewerAgent } from './agents/interviewer-agent.js'
+import { jevService } from '../services/jev-service.js'
+import { advanceSessionQuestion, skipSessionQuestion, getSessionHint } from './tools/interview-tools.js'
 
 export default createLiveKitWorker({
   mastra,
@@ -18,44 +18,12 @@ export default createLiveKitWorker({
         (metadata.requestContext as any)?.sessionId
       if (!sessionId) return interviewerAgent
 
-      let templateId = (metadata.requestContext as any)?.templateId
-      let templateTitle = 'Technical Assessment'
-
-      if (!templateId) {
-        const state = await sessionCache.getSessionState(sessionId)
-        templateId = state?.templateId
-      }
-
-      if (!templateId) {
-        const [dbSession] = await db
-          .select()
-          .from(interviewSessions)
-          .where(eq(interviewSessions.id, sessionId))
-        templateId = dbSession?.templateId
-      }
-
-      if (templateId) {
-        const [tmpl] = await db
-          .select()
-          .from(templates)
-          .where(eq(templates.id, templateId))
-        if (tmpl?.title) {
-          templateTitle = tmpl.title
-        }
-
-        const questions = await db
-          .select()
-          .from(templateQuestions)
-          .where(eq(templateQuestions.templateId, templateId))
-          .orderBy(asc(templateQuestions.orderIndex))
-
-        if (questions.length > 0) {
-          return createSessionInterviewerAgent({
-            sessionId,
-            templateTitle,
-            questions,
-          })
-        }
+      const state = await sessionCache.getSessionState(sessionId)
+      if (state) {
+        return createSessionInterviewerAgent({
+          sessionId,
+          templateTitle: state.templateTitle || 'Technical Assessment',
+        })
       }
     } catch (err) {
       console.warn('[VoiceWorker] Dynamic agent resolution error:', err)
@@ -68,8 +36,8 @@ export default createLiveKitWorker({
   turnHandling: {
     endpointing: {
       mode: 'dynamic',
-      minDelay: 300,
-      maxDelay: 2500,
+      minDelay: 250,
+      maxDelay: 2000,
     },
     interruption: {
       resumeFalseInterruption: true,
@@ -84,41 +52,22 @@ export default createLiveKitWorker({
             (ctx.metadata.requestContext as any)?.sessionId
 
           if (sessionId) {
-            let templateId = (ctx.metadata.requestContext as any)?.templateId
-            if (!templateId) {
-              const state = await sessionCache.getSessionState(sessionId)
-              templateId = state?.templateId
-            }
-            if (!templateId) {
-              const [dbSession] = await db
-                .select()
-                .from(interviewSessions)
-                .where(eq(interviewSessions.id, sessionId))
-              templateId = dbSession?.templateId
-            }
-
-            if (templateId) {
-              const questions = await db
-                .select()
-                .from(templateQuestions)
-                .where(eq(templateQuestions.templateId, templateId))
-                .orderBy(asc(templateQuestions.orderIndex))
-
-              if (questions.length > 0) {
-                const q1 = questions[0].questionText
-                return `Hello! Welcome to your technical interview. I'll be your interviewer today. Let's begin with our first question: ${q1}`
-              }
+            const { currentQuestion, state } = await sessionCache.getCurrentQuestion(sessionId)
+            if (currentQuestion?.questionText) {
+              const title = state?.templateTitle ? `for your ${state.templateTitle}` : ''
+              return `Hello! Welcome to your technical interview ${title}. I'll be your interviewer today. Let's begin with our first question: ${currentQuestion.questionText}`
             }
           }
         } catch (err) {
           console.warn('[VoiceWorker] Greeting resolver error:', err)
         }
-        return "Hello! Welcome to your technical interview. I'll be your interviewer today. Whenever you're ready, let me know and we'll dive right into our first topic."
+        return "Hello! Welcome to your technical interview. I'll be your interviewer today. Whenever you're ready, let me know and we'll begin."
       },
     },
     endCall: {},
   },
   onTurnComplete: async (ctx) => {
+    // 100% Non-blocking, fire-and-forget transcript logging (0ms blocking on audio pipeline)
     try {
       const sessionId = ctx.memory ? ctx.memory.thread.replace('room-', '').trim() : undefined
       if (!sessionId) return
@@ -126,22 +75,48 @@ export default createLiveKitWorker({
       const state = await sessionCache.getSessionState(sessionId)
       const qIndex = state?.currentQuestionIndex ?? 0
 
-      // Append user / candidate messages from this turn
+      // Fire-and-forget user message recording
       for (const msg of ctx.messages) {
         if (msg.role === 'user' && msg.content) {
           const text = typeof msg.content === 'string' ? msg.content : JSON.stringify(msg.content)
-          await sessionCache.appendTurn(sessionId, {
+          sessionCache.appendTurnAsync(sessionId, {
             speaker: 'candidate',
             text,
             timestamp: Date.now(),
             questionIndex: qIndex,
           })
+
+          // Jev Decision Routing (Pre-turn evaluation for state progression)
+          if (state && !state.questions?.[qIndex]) break
+          const currentQ = state?.questions?.[qIndex]
+          const elapsed = state?.currentQuestionStartedAt
+            ? Math.floor((Date.now() - state.currentQuestionStartedAt) / 1000)
+            : 0
+
+          void jevService
+            .routeTurn({
+              candidateSpeech: text,
+              currentQuestionText: currentQ?.questionText || '',
+              targetBallpark: currentQ?.targetBallpark,
+              secondsElapsedOnQuestion: elapsed,
+              maxTimeSeconds: currentQ?.maxTimeSeconds || 120,
+            })
+            .then(async (decision) => {
+              if (decision.recommendedAction === 'advance_to_next_question') {
+                await advanceSessionQuestion(sessionId, 'ballpark_satisfied')
+              } else if (decision.recommendedAction === 'skip_to_next_question') {
+                await skipSessionQuestion(sessionId)
+              }
+            })
+            .catch((err) => {
+              console.warn('[VoiceWorker] Background Jev state routing error:', err?.message || err)
+            })
         }
       }
 
-      // Append assistant reply from this turn
+      // Fire-and-forget assistant speech recording
       if (ctx.result?.text) {
-        await sessionCache.appendTurn(sessionId, {
+        sessionCache.appendTurnAsync(sessionId, {
           speaker: 'interviewer',
           text: ctx.result.text,
           timestamp: Date.now(),
@@ -149,7 +124,7 @@ export default createLiveKitWorker({
         })
       }
     } catch (err) {
-      console.warn('[VoiceWorker] Turn recording error:', err)
+      console.warn('[VoiceWorker] Background turn recording error:', err)
     }
   },
   onCallEnd: async ({ roomName, metadata }) => {

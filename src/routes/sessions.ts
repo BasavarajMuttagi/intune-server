@@ -40,23 +40,33 @@ sessionsRouter.post('/start', async (c) => {
     throw new HTTPException(404, { message: 'Template not found' })
   }
 
-  const [questionCountResult] = await db
-    .select({ value: count() })
+  // 2. Query questions for template to pre-warm Redis state
+  const rawQuestions = await db
+    .select()
     .from(templateQuestions)
     .where(eq(templateQuestions.templateId, parsed.data.templateId))
+    .orderBy(asc(templateQuestions.orderIndex))
 
-  const totalQuestions = questionCountResult?.value || template.questionCount || 10
+  const cachedQuestions = rawQuestions.map((q) => ({
+    id: q.id,
+    orderIndex: q.orderIndex,
+    questionText: q.questionText,
+    targetBallpark: q.targetBallpark,
+    maxTimeSeconds: q.maxTimeSeconds || 120,
+  }))
+
+  const totalQuestions = cachedQuestions.length || template.questionCount || 10
   const sessionId = crypto.randomUUID()
   const roomName = `room-${sessionId}`
 
-  // 2. Ensure LiveKit room is created
+  // 3. Ensure LiveKit room is created
   await createLiveKitRoom(roomName, {
     sessionId,
     templateId: template.id,
     userId: auth.userId,
   })
 
-  // 3. Explicitly dispatch voice agent worker into room
+  // 4. Explicitly dispatch voice agent worker into room
   await dispatchAgentToRoom({
     roomName,
     agentName: 'interview-agent',
@@ -68,7 +78,7 @@ sessionsRouter.post('/start', async (c) => {
     },
   })
 
-  // 4. Generate candidate LiveKit participant token
+  // 5. Generate candidate LiveKit participant token
   const token = await createLiveKitToken({
     roomName,
     participantIdentity: auth.userId,
@@ -81,7 +91,7 @@ sessionsRouter.post('/start', async (c) => {
     },
   })
 
-  // 4. Save active session to Turso DB
+  // 6. Save active session to Turso DB
   await db.insert(interviewSessions).values({
     id: sessionId,
     templateId: template.id,
@@ -92,15 +102,17 @@ sessionsRouter.post('/start', async (c) => {
     startedAt: new Date(),
   })
 
-  // 5. Initialize active state in Upstash Redis
+  // 7. Initialize active state in Upstash Redis (pre-warmed with questions & rubrics)
   await sessionCache.setSessionState(sessionId, {
     sessionId,
     templateId: template.id,
+    templateTitle: template.title || 'Technical Assessment',
     userId: auth.userId,
     status: 'active',
     currentQuestionIndex: 0,
     currentQuestionStartedAt: Date.now(),
     totalQuestions,
+    questions: cachedQuestions,
     pauseCount: 0,
     lastHeartbeatAt: Date.now(),
   })
