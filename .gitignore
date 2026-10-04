@@ -30,4 +30,14 @@ lerna-debug.log*
 .DS_Store
 dist
 *.duckdb*
+mastra.db*
+*.db
+*.db-shm
+*.db-wal
+*.db-journal
+*.sqlite
+*.sqlite3
+*.sqlite-shm
+*.sqlite-wal
+*.sqlite-journal
 .mastra/

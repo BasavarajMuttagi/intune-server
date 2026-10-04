@@ -16,9 +16,11 @@ import { evaluatorAgent } from './agents/evaluator-agent.js'
 
 // Tools
 import {
+  getCurrentQuestionTool,
   advanceQuestionTool,
   skipQuestionTool,
   requestHintTool,
+  evaluateTurnWithJevTool,
 } from './tools/interview-tools.js'
 
 // Workflows
@@ -36,6 +38,8 @@ export const mastra = new Mastra({
     evaluator: evaluatorAgent,
   },
   tools: {
+    evaluateTurnWithJev: evaluateTurnWithJevTool,
+    getCurrentQuestion: getCurrentQuestionTool,
     advanceQuestion: advanceQuestionTool,
     skipQuestion: skipQuestionTool,
     requestHint: requestHintTool,
@@ -45,8 +49,7 @@ export const mastra = new Mastra({
   },
   storage: new LibSQLStore({
     id: 'mastra-storage',
-    url: process.env.DATABASE_URL!,
-    authToken: process.env.TOKEN!,
+    url: 'file:mastra.db',
   }),
   logger: new PinoLogger({
     name: 'Mastra',

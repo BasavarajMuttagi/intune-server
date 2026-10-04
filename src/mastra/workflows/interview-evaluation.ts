@@ -1,6 +1,7 @@
 import { createWorkflow, createStep } from '@mastra/core/workflows'
 import { z } from 'zod'
 import { evaluatorAgent } from '../agents/evaluator-agent.js'
+import { interviewerAgent } from '../agents/interviewer-agent.js'
 import { sessionCache } from '../../lib/redis.js'
 import {
   db,
@@ -82,14 +83,38 @@ const fetchSessionDataStep = createStep({
   }),
   execute: async ({ inputData }) => {
     // 1. Fetch transcript from Redis
-    const rawTurns = await sessionCache.getTurns(inputData.sessionId)
+    let rawTurns = await sessionCache.getTurns(inputData.sessionId)
+
+    // Fallback: Query agent memory if turns list is empty
+    if (!rawTurns || rawTurns.length === 0) {
+      try {
+        const memory = await interviewerAgent.getMemory()
+        const thread =
+          (await memory?.getThreadById({ threadId: `room-${inputData.sessionId}` })) ||
+          (await memory?.getThreadById({ threadId: inputData.sessionId }))
+
+        if (thread && (thread as any).messages?.length) {
+          rawTurns = (thread as any).messages
+            .filter((m: any) => m.role === 'user' || m.role === 'assistant')
+            .map((m: any, idx: number) => ({
+              speaker: m.role === 'user' ? ('candidate' as const) : ('interviewer' as const),
+              text: typeof m.content === 'string' ? m.content : JSON.stringify(m.content),
+              timestamp: m.createdAt ? new Date(m.createdAt).getTime() : Date.now(),
+              questionIndex: Math.floor(idx / 2),
+            }))
+        }
+      } catch (err) {
+        console.warn('[Evaluation] Fallback memory query error:', err)
+      }
+    }
+
     const formattedTurns: Array<{
       speaker: 'interviewer' | 'candidate'
       text: string
       timestamp: number
       questionIndex: number
     }> =
-      rawTurns.length > 0
+      rawTurns && rawTurns.length > 0
         ? rawTurns.map((t) => ({
             speaker: t.speaker === 'candidate' ? 'candidate' : 'interviewer',
             text: t.text,

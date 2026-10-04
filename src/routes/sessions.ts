@@ -2,8 +2,8 @@ import { Hono } from 'hono'
 import { getAuth } from '@clerk/hono'
 import { HTTPException } from 'hono/http-exception'
 import { z } from 'zod'
-import { db, templates, templateQuestions, interviewSessions } from '../db/index.js'
-import { eq, count } from 'drizzle-orm'
+import { db, templates, templateQuestions, interviewSessions, evaluations } from '../db/index.js'
+import { eq, count, asc } from 'drizzle-orm'
 import { createLiveKitToken, createLiveKitRoom, dispatchAgentToRoom } from '../lib/livekit.js'
 import { sessionCache } from '../lib/redis.js'
 import { mastra } from '../mastra/index.js'
@@ -122,7 +122,7 @@ sessionsRouter.post('/start', async (c) => {
 
 /**
  * GET /api/sessions/:id
- * Retrieve live state of active interview session
+ * Retrieve live state of active interview session with active question details
  */
 sessionsRouter.get('/:id', async (c) => {
   const auth = getAuth(c)
@@ -133,21 +133,54 @@ sessionsRouter.get('/:id', async (c) => {
   const sessionId = c.req.param('id')
   const cachedState = await sessionCache.getSessionState(sessionId)
 
-  if (cachedState) {
-    return c.json({ success: true, data: cachedState })
+  // Fetch DB session if cached state missing or for template reference
+  let dbSession: any = null
+  if (!cachedState) {
+    const [found] = await db
+      .select()
+      .from(interviewSessions)
+      .where(eq(interviewSessions.id, sessionId))
+
+    if (!found) {
+      throw new HTTPException(404, { message: 'Session not found' })
+    }
+    dbSession = found
   }
 
-  // Fallback to Turso DB
-  const [dbSession] = await db
-    .select()
-    .from(interviewSessions)
-    .where(eq(interviewSessions.id, sessionId))
+  const templateId = cachedState?.templateId || dbSession?.templateId
+  const questions = templateId
+    ? await db
+        .select()
+        .from(templateQuestions)
+        .where(eq(templateQuestions.templateId, templateId))
+        .orderBy(asc(templateQuestions.orderIndex))
+    : []
 
-  if (!dbSession) {
-    throw new HTTPException(404, { message: 'Session not found' })
-  }
+  const currentQuestionIndex = cachedState?.currentQuestionIndex ?? dbSession?.currentQuestionIndex ?? 0
+  const currentQuestion = questions[currentQuestionIndex] || null
 
-  return c.json({ success: true, data: dbSession })
+  const baseData = cachedState || dbSession
+
+  return c.json({
+    success: true,
+    data: {
+      ...baseData,
+      currentQuestionIndex,
+      totalQuestions: questions.length || baseData.totalQuestions || 7,
+      currentQuestion: currentQuestion
+        ? {
+            id: currentQuestion.id,
+            orderIndex: currentQuestion.orderIndex,
+            questionText: currentQuestion.questionText,
+          }
+        : null,
+      questions: questions.map((q) => ({
+        id: q.id,
+        orderIndex: q.orderIndex,
+        questionText: q.questionText,
+      })),
+    },
+  })
 })
 
 /**
@@ -223,8 +256,17 @@ sessionsRouter.post('/:id/end', async (c) => {
     .from(interviewSessions)
     .where(eq(interviewSessions.id, sessionId))
 
-  if (!session) {
-    throw new HTTPException(404, { message: 'Session not found' })
+  const [existingEval] = await db
+    .select()
+    .from(evaluations)
+    .where(eq(evaluations.sessionId, sessionId))
+
+  if (existingEval) {
+    return c.json({
+      success: true,
+      message: 'Interview evaluation already completed',
+      data: existingEval,
+    })
   }
 
   const workflow = mastra.getWorkflow('interviewEvaluationWorkflow')
